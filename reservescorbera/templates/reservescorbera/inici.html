@@ -435,6 +435,7 @@ input, select, textarea, button { max-width: 100%; }
             );
             calendar = new FullCalendar.Calendar(calendarEl, {
                 initialView: (window.matchMedia('(max-width: 767.98px)').matches || esConserge) ? 'timeGridDay' : 'timeGridWeek',
+                initialDate: new URLSearchParams(window.location.search).get('data') || undefined,
                 locale: 'ca',
                 
                 // --- PODERS DEL TÈCNIC ---
@@ -1400,52 +1401,65 @@ input, select, textarea, button { max-width: 100%; }
                 const d = ("0" + date.getDate()).slice(-2);
                 return y + "-" + m + "-" + d;
             };
-            const dataInicialCalendari = calendar.view.activeStart;
-            const dataFinalCalendari = new Date(dataInicialCalendari);
-            dataFinalCalendari.setDate(dataFinalCalendari.getDate() + 6);
+            const dataVisible = formatDate(calendar.getDate());
+            const dataFinal = new Date(calendar.view.activeEnd);
+            dataFinal.setDate(dataFinal.getDate() - 1);
 
             Swal.fire({
-                title: 'Aplicar plantilla d’entrenaments fixes',
-                html: "Selecciona el període en què vols enganxar la plantilla:" +
-                    '<div class="text-start mt-3">' +
-                    '<label for="plantilla-data-inici" class="small fw-bold">Data d’inici:</label>' +
-                    '<input id="plantilla-data-inici" type="date" class="form-control mb-3" value="' + formatDate(dataInicialCalendari) + '" required>' +
-                    '<label for="plantilla-data-fi" class="small fw-bold">Data final:</label>' +
-                    '<input id="plantilla-data-fi" type="date" class="form-control" value="' + formatDate(dataFinalCalendari) + '" required></div>' +
-                    '<div class="alert alert-warning small text-start mt-3 mb-0">En aplicar-la, només se substituiran les reserves identificades com a generades des de plantilla dins del període. Les reserves manuals, les de les entitats i els registres antics sense aquesta marca es conservaran.</div>',
-                icon: 'question',
+                title: 'Enganxar plantilla',
+                html: '<div class="text-start">' +
+                    '<label for="plantilla-mode" class="form-label">Què vols enganxar?</label>' +
+                    '<select id="plantilla-mode" class="form-select mb-3">' +
+                    '<option value="dia">Un sol dia</option>' +
+                    '<option value="setmana">Una setmana (de dilluns a diumenge)</option>' +
+                    '<option value="periode">Un període de dates</option>' +
+                    '</select>' +
+                    '<label for="plantilla-data-inici" class="form-label">Data</label>' +
+                    '<input id="plantilla-data-inici" type="date" class="form-control" value="' + dataVisible + '" required>' +
+                    '<div id="plantilla-fi" class="mt-3" hidden>' +
+                    '<label for="plantilla-data-fi" class="form-label">Data final</label>' +
+                    '<input id="plantilla-data-fi" type="date" class="form-control" value="' + formatDate(dataFinal) + '">' +
+                    '</div></div>',
                 showCancelButton: true,
-                confirmButtonText: 'SÍ, APLICA',
-                cancelButtonText: 'CANCEL·LAR',
-                confirmButtonColor: '#198754',
+                confirmButtonText: 'Enganxa',
+                cancelButtonText: 'Cancel·la',
+                didOpen: () => {
+                    const mode = document.getElementById('plantilla-mode');
+                    const label = document.querySelector('label[for="plantilla-data-inici"]');
+                    mode.addEventListener('change', () => {
+                        document.getElementById('plantilla-fi').hidden = mode.value !== 'periode';
+                        label.textContent = {
+                            dia: 'Data',
+                            setmana: 'Un dia de la setmana que vols enganxar',
+                            periode: 'Data d’inici'
+                        }[mode.value];
+                    });
+                },
                 preConfirm: () => {
+                    const mode = document.getElementById('plantilla-mode').value;
                     const dataInici = document.getElementById('plantilla-data-inici').value;
                     const dataFi = document.getElementById('plantilla-data-fi').value;
-                    if (!dataInici || !dataFi) {
-                        Swal.showValidationMessage('Selecciona les dues dates.');
+                    if (!dataInici || (mode === 'periode' && (!dataFi || dataFi < dataInici))) {
+                        Swal.showValidationMessage('Selecciona un dia o un període vàlid.');
                         return false;
                     }
-                    if (dataFi < dataInici) {
-                        Swal.showValidationMessage('La data final no pot ser anterior a la data inicial.');
-                        return false;
-                    }
-                    return { dataInici, dataFi };
+                    return { mode, data_inici: dataInici, data_fi: mode === 'periode' ? dataFi : '' };
                 }
-            }).then((result) => {
-                if (result.isConfirmed) {
-                    const form = document.createElement('form');
-                    form.method = 'POST';
-                    form.action = "{% url 'aplicar_plantilla' %}";
-                    [['data_inici', result.value.dataInici], ['data_fi', result.value.dataFi], ['csrfmiddlewaretoken', '{{ csrf_token }}']].forEach(([name, value]) => {
-                        const input = document.createElement('input');
-                        input.type = 'hidden';
-                        input.name = name;
-                        input.value = value;
-                        form.appendChild(input);
-                    });
-                    document.body.appendChild(form);
-                    form.submit();
+            }).then(({ isConfirmed, value }) => {
+                if (!isConfirmed) return;
+                const form = document.createElement('form');
+                form.method = 'POST';
+                form.action = "{% url 'aplicar_plantilla' %}";
+                const dades = { ...value, csrfmiddlewaretoken: '{{ csrf_token }}' };
+                for (const [name, fieldValue] of Object.entries(dades)) {
+                    const input = document.createElement('input');
+                    input.type = 'hidden';
+                    input.name = name;
+                    input.value = fieldValue;
+                    form.appendChild(input);
                 }
+                document.body.appendChild(form);
+                form.submit();
             });
         } else {
             alert("Error: El calendari no s’ha trobat. Recarrega la pàgina.");

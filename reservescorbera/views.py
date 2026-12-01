@@ -1,3 +1,4 @@
+from django.urls import reverse
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth import authenticate, login
 from django.contrib.auth.decorators import login_required
@@ -908,13 +909,28 @@ def aplicar_plantilla_al_calendari(request):
     if not _es_tecnic_consergeria(request.user):
         return JsonResponse({'status': 'error', 'message': 'Només el tècnic pot enganxar la plantilla.'}, status=403)
 
+    mode = request.POST.get('mode')
     data_inici_str = request.POST.get('data_inici') or request.POST.get('data_dilluns')
     data_fi_str = request.POST.get('data_fi')
 
     try:
-        data_inici = datetime.strptime(data_inici_str, '%Y-%m-%d').date() if data_inici_str else timezone.now().date()
-        data_fi = datetime.strptime(data_fi_str, '%Y-%m-%d').date() if data_fi_str else data_inici + timedelta(days=6 - data_inici.weekday())
-    except (TypeError, ValueError):
+        data_inici = datetime.strptime(data_inici_str, '%Y-%m-%d').date() if data_inici_str else timezone.localdate()
+        if mode and not data_inici_str:
+            raise ValueError
+        data_visible = data_inici
+        if mode == 'dia':
+            data_fi = data_inici
+        elif mode == 'setmana':
+            data_inici -= timedelta(days=data_inici.weekday())
+            data_fi = data_inici + timedelta(days=6)
+        elif mode == 'periode' or (mode is None and data_fi_str):
+            data_fi = datetime.strptime(data_fi_str, '%Y-%m-%d').date()
+        elif mode is None:
+            data_fi = data_inici + timedelta(days=6 - data_inici.weekday())
+        else:
+            raise ValueError
+        dia_seguent = data_fi + timedelta(days=1)
+    except (TypeError, ValueError, OverflowError):
         messages.error(request, "Les dates del període no són vàlides.")
         return redirect('inici')
 
@@ -928,9 +944,9 @@ def aplicar_plantilla_al_calendari(request):
         instalacio__nom__icontains='extraordin'
     )
     inici_periode = timezone.make_aware(datetime.combine(data_inici, datetime.min.time()))
-    fi_periode = timezone.make_aware(datetime.combine(data_fi + timedelta(days=1), datetime.min.time()))
+    fi_periode = timezone.make_aware(datetime.combine(dia_seguent, datetime.min.time()))
     creades = 0
-    eliminades = 0
+    omeses = 0
 
     with transaction.atomic():
         # Serialitza les aplicacions de plantilla, fins i tot quan encara no hi ha reserves marcades.
@@ -971,9 +987,18 @@ def aplicar_plantilla_al_calendari(request):
                         origen_plantilla=True,
                     )
                     creades += 1
+                else:
+                    omeses += 1
 
-    messages.success(request, f"✨ Plantilla substituïda del {data_inici.strftime('%d/%m/%Y')} al {data_fi.strftime('%d/%m/%Y')}: {eliminades} reserves de plantilla substituïdes i {creades} creades.")
-    return redirect('inici')
+    resum = f"Reserves de plantilla substituïdes: {eliminades}. Reserves creades: {creades}."
+    if omeses:
+        messages.warning(request, f"{resum} Activitats omeses per solapament: {omeses}.")
+    elif creades or eliminades:
+        messages.success(request, resum)
+    else:
+        messages.info(request, "La plantilla no té activitats per a les dates seleccionades.")
+    return redirect(f"{reverse('inici')}?data={data_visible.isoformat()}")
+
 @login_required
 def gestio_plantilla(request):
     # 1. SEGURETAT: Només l'staff pot gestionar la plantilla

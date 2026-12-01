@@ -196,6 +196,38 @@ class ApplyTemplateReplacementTests(TestCase):
         replacement = Reserva.objects.get(inici=self.start, origen_plantilla=True)
         self.assertEqual(replacement.activitat, 'CLUBCORBERA: Entrenament nou')
 
+    def test_date_selection_applies_matching_weekdays_only(self):
+        for weekday, activity in [(2, 'Dimecres'), (3, 'Dijous')]:
+            PlantillaReserva.objects.create(
+                instalacio=self.space, dia_setmana=weekday, inici=time(8), final=time(9),
+                activitat=activity, user=self.entity,
+            )
+        self.client.force_login(self.technician)
+        endpoint = reverse('aplicar_plantilla')
+        cases = [
+            ('dia', '2030-04-03', '2030-04-04', {3}),
+            ('periode', '2030-04-03', '2030-04-04', {3, 4}),
+            ('setmana', '2030-04-03', '', {1, 3, 4}),
+        ]
+        for mode, start, end, expected in cases:
+            with self.subTest(mode=mode):
+                response = self.client.post(endpoint, {
+                    'mode': mode, 'data_inici': start, 'data_fi': end,
+                })
+                self.assertEqual(response.url, f"{reverse('inici')}?data={start}")
+                marked = Reserva.objects.filter(origen_plantilla=True).exclude(
+                    pk=self.outside_reservation.pk
+                )
+                expected_days = expected | {1}
+                self.assertEqual(
+                    sorted(timezone.localtime(r.inici).day for r in marked), sorted(expected_days)
+                )
+                self.assertTrue(Reserva.objects.filter(pk=self.manual_reservation.pk).exists())
+                self.assertEqual(
+                    Reserva.objects.filter(pk=self.old_template_reservation.pk).exists(),
+                    mode != 'setmana',
+                )
+
     def test_manual_reservation_in_child_space_blocks_new_template_without_being_changed(self):
         child = Instalacio.objects.create(nom='Pavelló pista 1', parent=self.space)
         manual_child = Reserva.objects.create(
